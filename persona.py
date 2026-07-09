@@ -80,7 +80,6 @@ class Persona:
 
 
 def create_persona_documents(df: pd.DataFrame):
-    """Builds one retrievable Document per persona row (used only at index time)."""
     from langchain_core.documents import Document
 
     documents = []
