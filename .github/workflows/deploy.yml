@@ -1,0 +1,65 @@
+name: Build and Deploy
+
+# Only runs when you push a version tag, e.g.:
+#   git tag v0.2.0
+#   git push origin v0.2.0
+on:
+  push:
+    tags:
+      - "v*"
+
+# Required for OIDC - lets this workflow request a short-lived AWS token
+# without storing any long-lived AWS access keys as GitHub secrets.
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: 840032438313.dkr.ecr.us-east-1.amazonaws.com
+  ECR_REPOSITORY: persona-rag
+  EC2_INSTANCE_ID: i-0119b0aea927be01f
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Extract version from tag
+        id: version
+        run: echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        # GITHUB_REF_NAME is "v0.2.0" - this strips the leading "v" to get "0.2.0"
+
+      - name: Configure AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::840032438313:role/github-actions-deploy-role
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        run: |
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.version.outputs.tag }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Trigger deploy on EC2 via SSM
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters "commands=[\"sudo /opt/persona-rag/deploy.sh ${{ steps.version.outputs.tag }}\"]" \
+            --query "Command.CommandId" --output text)
+
+          echo "Waiting for deploy command $COMMAND_ID to finish..."
+          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$EC2_INSTANCE_ID"
+
+          # Print the actual output/errors from the deploy script, so a
+          # failure here shows up clearly in the GitHub Actions log.
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID"
