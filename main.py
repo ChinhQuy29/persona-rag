@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Persona RAG Chatbot", lifespan=lifespan)
 
 
-@app.get("/health-check", response_model=HealthResponse)
+@app.get("/health-check-status", response_model=HealthResponse)
 def health():
     return HealthResponse(status="ok", documents_indexed=_doc_count)
 
